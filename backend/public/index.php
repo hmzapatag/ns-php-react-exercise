@@ -57,5 +57,6 @@ $app->get('/api/v1/transactions/{id}', [TransactionController::class, 'show']);
 $app->post('/api/v1/transactions[/]', [TransactionController::class, 'create']);
 $app->put('/api/v1/transactions/{id}', [TransactionController::class, 'update']);
 $app->delete('/api/v1/transactions/{id}', [TransactionController::class, 'delete']);
+$app->get('/api/v1/transactions/grid', [\App\Controllers\TransactionController::class, 'grid']);
 
 $app->run();
