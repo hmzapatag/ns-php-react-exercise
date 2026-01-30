@@ -227,4 +227,78 @@ class TransactionController
 
         return $response->withHeader('Content-Type', 'application/json');
     }
+
+    public function grid(\Psr\Http\Message\ServerRequestInterface $request, \Psr\Http\Message\ResponseInterface $response): \Psr\Http\Message\ResponseInterface
+    {
+        $params = $request->getQueryParams();
+
+        $page = isset($params['page']) ? (int)$params['page'] : 1;
+        $size = isset($params['size']) ? (int)$params['size'] : 10; 
+
+        $page = max(1, $page);
+        $size = max(1, min(100, $size));
+
+        $sortBy = isset($params['sort_by']) ? (string)$params['sort_by'] : 'date';
+        $sortOrder = isset($params['sort_order']) ? strtolower((string)$params['sort_order']) : 'desc';
+        $sortOrder = $sortOrder === 'asc' ? 'asc' : 'desc';
+
+        //SQL injection prevention
+        $sortMap = [
+            'date' => 't.date',
+            'description' => 't.description',
+            'amount' => 't.amount',
+            'category' => 'c.name',
+        ];
+        $sortColumn = $sortMap[$sortBy] ?? $sortMap['date'];
+
+        $offset = ($page - 1) * $size;
+
+        $conn = $this->em->getConnection();
+
+        $totalSql = "SELECT COUNT(*)::int AS total FROM transactions t";
+        $total = (int)$conn->fetchOne($totalSql);
+
+        $itemsSql = "
+            SELECT
+                t.id,
+                t.date,
+                t.description,
+                t.amount,
+                t.type,
+                jsonb_build_object('id', c.id, 'name', c.name) AS category_rel,
+                COALESCE(
+                jsonb_agg(tag.name) FILTER (WHERE tag.id IS NOT NULL),
+                '[]'::jsonb
+                ) AS tags
+            FROM transactions t
+            JOIN categories c ON c.id = t.category_id
+            LEFT JOIN transaction_tags tt ON tt.transaction_id = t.id
+            LEFT JOIN tags tag ON tag.id = tt.tag_id
+            GROUP BY t.id, c.id
+            ORDER BY {$sortColumn} {$sortOrder}
+            LIMIT :limit OFFSET :offset
+        ";
+
+        $stmt = $conn->prepare($itemsSql);
+        $stmt->bindValue('limit', $size, \PDO::PARAM_INT);
+        $stmt->bindValue('offset', $offset, \PDO::PARAM_INT);
+
+        $rows = $stmt->executeQuery()->fetchAllAssociative();
+
+        $items = array_map(static function (array $row): array {
+            if (is_string($row['category_rel'])) {
+                $row['category_rel'] = json_decode($row['category_rel'], true);
+            }
+            if (is_string($row['tags'])) {
+                $row['tags'] = json_decode($row['tags'], true);
+            }
+            return $row;
+        }, $rows);
+
+        $payload = ['items' => $items, 'total' => $total];
+
+        $response->getBody()->write(json_encode($payload, JSON_PRESERVE_ZERO_FRACTION));
+        return $response->withHeader('Content-Type', 'application/json');
+    }
+
 }
